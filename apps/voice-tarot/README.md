@@ -19,6 +19,8 @@ FastAPI의 `PUBLIC_WEB_ORIGIN`은 브라우저에 표시된 프론트엔드 주�
 
 `npm run dev`는 Vite만 실행합니다. 로그인·상담에는 FastAPI와 PostgreSQL을 사용합니다. 보관된 JavaScript 데모는 `npm run poc`로 따로 실행할 수 있습니다.
 
+개발 서버에서는 오른쪽 아래 **DEV** 버튼을 눌러 OpenAI Realtime 음성을 선택할 수 있습니다. 기본값은 Typecast이며, 변경은 다음 상담 연결부터 적용됩니다. 서버 활성화 조건과 필요한 키는 [개발용 음성 출력 안내](../../backend/README.md#임시-개발용-realtime-음성-출력)를 참고하세요. 배포 빌드에는 이 버튼이 표시되지 않습니다.
+
 ### 로그인 하단 정책 안내
 
 로그인 화면 하단의 이용약관과 개인정보처리방침은 화면 안의 다이얼로그에서 열립니다. 안내 문구는 `src/pages/home.tsx`에서 관리하며 팀이 확정한 본문으로 교체할 수 있습니다.

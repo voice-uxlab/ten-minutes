@@ -148,3 +148,23 @@ OPENAI_INPUT_NOISE_REDUCTION=far_field
 완료되지 않은 작업은 상담 기한 24시간 후부터 예약 정리 대상입니다.
 
 기본 한도는 계정당 동시 통화 1개, 상담당 연결 시도 8회, 계정당 UTC 기준 하루 연결 시도 40회, 상담당 TTS 12,000자, 계정당 하루 TTS 60,000자, 상담당 동시 TTS 요청 4개다. 환경변수 `VOICE_CONNECTIONS_PER_CONSULTATION`, `VOICE_CONNECTIONS_PER_ACCOUNT_DAY`, `TTS_CHARACTERS_PER_CONSULTATION`, `TTS_CHARACTERS_PER_ACCOUNT_DAY`, `TTS_PARALLEL_REQUESTS`로 조정할 수 있다.
+
+## 임시 개발용 Realtime 음성 출력
+
+Typecast 동시 호출 제한을 피해서 개발하려면 백엔드에
+`APP_ENV=local`(또는 `development`), `DEV_REALTIME_AUDIO_ENABLED=true`를 설정합니다.
+`npm run dev`로 연 프론트엔드의 오른쪽 아래 **DEV 플로팅 버튼**을 누르면
+설정창에서 OpenAI Realtime 토글을 켜거나 끌 수 있습니다(끄면 Typecast).
+로그인·홈·상담 화면에서 접근할 수 있으며, 진행 중인 통화는 변경하지 않습니다.
+선택은 다음 상담 연결부터 적용하며
+브라우저 메모리에만 보관됩니다. 새로고침하면 기본값 Typecast로 돌아갑니다.
+
+`POST /api/v1/consultations/{id}/realtime-connection`의 선택 필드
+`voice_output`은 `typecast`(기본값) 또는 `realtime`입니다. Realtime 모드에서는
+OpenAI의 `marin` 음성을 WebRTC로 직접 재생하고 음성 전사로 자막·상담 메모를 만듭니다.
+Typecast 키는 필요하지 않지만 OpenAI 키, 게시된 프롬프트 설정, DB와 로그인은 필요합니다.
+OpenAI 사용 한도와 오디오 비용은 계속 적용됩니다.
+
+배포 빌드에는 버튼이 표시되지 않습니다. 서버도 플래그가 꺼져 있거나 `APP_ENV`가
+`local`/`development`가 아니면 Realtime 음성 선택을 403으로 거부합니다.
+일반 Typecast 모드와 리포트의 텍스트 응답 방식은 유지합니다.

@@ -127,7 +127,8 @@ def close_record(db: Session, call_id: str) -> None:
 
 
 def create_voice_connection(
-    db: Session, consultation_id: str, user_id: str, offer: str, settings: Settings
+    db: Session, consultation_id: str, user_id: str, offer: str, settings: Settings,
+    voice_output: str = "typecast",
 ) -> tuple[str, str]:
     prompt_id = settings.openai_realtime_prompt_id.strip()
     prompt_version = settings.openai_realtime_prompt_version.strip()
@@ -159,7 +160,7 @@ def create_voice_connection(
                         # Keep the tool contract aligned with the app's executor.
                         "tools": TOOLS,
                         "tool_choice": "auto",
-                        "output_modalities": ["text"],
+                        "output_modalities": ["audio" if voice_output == "realtime" else "text"],
                         "audio": {"input": {
                             # Filter noise before VAD. Semantic VAD has no configurable
                             # activation threshold; eagerness only affects turn endings.
@@ -173,7 +174,7 @@ def create_voice_connection(
                                 "interrupt_response": True,
                             },
                             "transcription": {"model": "gpt-4o-mini-transcribe", "language": "ko"},
-                        }},
+                        }, **({"output": {"voice": "marin"}} if voice_output == "realtime" else {})},
                     }), "application/json"),
                 },
             )

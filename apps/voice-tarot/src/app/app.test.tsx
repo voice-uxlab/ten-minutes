@@ -1,3 +1,4 @@
+import { getVoiceOutput, setVoiceOutput } from "@/features/consultation/voice-output";
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import {
   act,
@@ -36,6 +37,7 @@ const consultPath = "/api/v1/consultations";
 const userPath = "/api/v1/users/me";
 
 beforeEach(() => {
+  setVoiceOutput("typecast");
   localStorage.clear();
   sessionStorage.clear();
   history.replaceState({}, "", "/");
@@ -570,4 +572,43 @@ test("report history goes to sign-in for a signed-out visitor", async () => {
   render(<App />);
   await screen.findByRole("link", { name: "카카오로 시작하기" });
   expect(location.pathname).toBe("/login");
+});
+
+
+test("floating development settings open, switch voices and restore trigger focus", async () => {
+  const user = userEvent.setup();
+  history.replaceState({}, "", "/login");
+  render(<App />);
+  const trigger = screen.getByRole("button", { name: "개발용 음성 설정 열기" });
+  expect(screen.queryByRole("switch", { name: "OpenAI Realtime" })).toBeNull();
+  await user.click(trigger);
+  const toggle = screen.getByRole("switch", { name: "OpenAI Realtime" });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(getVoiceOutput()).toBe("realtime");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  await user.click(trigger);
+  expect(screen.getByRole("switch", { name: "OpenAI Realtime" }).getAttribute("aria-checked")).toBe("true");
+  await user.click(screen.getByRole("switch", { name: "OpenAI Realtime" }));
+  expect(getVoiceOutput()).toBe("typecast");
+  await user.click(screen.getByRole("button", { name: "음성 설정 닫기" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("production hides the development voice toggle and ignores its preference", async () => {
+  vi.stubEnv("DEV", false);
+  try {
+    setVoiceOutput("realtime");
+    vi.mocked(fetch).mockImplementation(async () => Response.json({ nickname: "공주" }));
+    render(<App />);
+    await screen.findByRole("heading", { name: "공주야, 안녕!" });
+    expect(screen.queryByRole("button", { name: "개발용 음성 설정 열기" })).toBeNull();
+    expect(getVoiceOutput()).toBe("typecast");
+  } finally {
+    vi.unstubAllEnvs();
+    setVoiceOutput("typecast");
+  }
 });

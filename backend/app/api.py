@@ -710,6 +710,7 @@ def save_event(
     tags=["voice"],
     summary="Connect a browser to OpenAI Realtime",
     responses={
+        403: error_response(403),
         201: {"content": {"application/sdp": {"schema": {"type": "string"}}}},
         404: CONSULTATION_NOT_FOUND_RESPONSE,
         409: error_response(409),
@@ -728,9 +729,19 @@ def realtime_connection(
     settings: Settings = Depends(get_settings),
 ):
     owned_consultation(db, consultation_id, user)
-    if not settings.openai_api_key or not settings.typecast_api_key or not settings.typecast_voice_id:
+    if body.voice_output == "realtime" and (
+        not settings.dev_realtime_audio_enabled
+        or settings.app_env not in {"local", "development"}
+    ):
+        raise APIError(403, "DEV_VOICE_DISABLED", "Realtime audio output is only enabled for development.")
+    if not settings.openai_api_key or (
+        body.voice_output == "typecast"
+        and (not settings.typecast_api_key or not settings.typecast_voice_id)
+    ):
         raise APIError(503, "VOICE_NOT_CONFIGURED", "The voice providers are not configured.")
-    answer, token = create_voice_connection(db, str(consultation_id), user.id, body.sdp, settings)
+    answer, token = create_voice_connection(
+        db, str(consultation_id), user.id, body.sdp, settings, body.voice_output
+    )
     return Response(
         answer, status_code=201, media_type="application/sdp",
         headers={"Cache-Control": "no-store", VOICE_CONNECTION_HEADER: token},

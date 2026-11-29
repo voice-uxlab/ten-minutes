@@ -1,3 +1,4 @@
+import { getVoiceOutput, type VoiceOutput } from "./voice-output";
 import type { NoteContext } from "./domain";
 import { takeAudio } from "./audio-context";
 import { FastApiError, queryClient } from "@/api/client";
@@ -112,20 +113,23 @@ export class Consultation {
   private stream?: MediaStream;
   private audio?: AudioContext;
   private speech?: SpeechPlayer;
+  private voiceOutput: VoiceOutput = "typecast";
+  private remoteAudio?: MediaStreamAudioSourceNode;
+  private remotePlaying = false;
   private readingPlaybackSlot = 0;
   private readingFeedback = new Set<number>();
   private async waitForReadingPlayback(
     slot: number,
   ): Promise<ReadingResult | null> {
-    if (!this.speech) return null;
+    if (!this.speech && this.voiceOutput !== "realtime") return null;
     const generation = this.generation;
     const deadline = Date.now() + 45000;
     // A slow TTS response is pending work, not a failed model tool call.
     // Keep this tool open so no new response/preamble can refill the queue.
-    while (this.speech.busy) {
+    while (this.speech?.busy || this.remotePlaying) {
       if (this.stopped || this.interrupted || generation !== this.generation)
         return { error: "사용자 발화나 통화 종료로 진행을 멈췄어." };
-      if (this.speech.closed || Date.now() >= deadline)
+      if (this.speech?.closed || Date.now() >= deadline)
         return {
           error:
             "음성 재생을 완료하지 못했어. 자동 재시도하지 말고 사용자 입력을 기다려.",
@@ -251,8 +255,13 @@ export class Consultation {
   }
   note(text: string) {
     if (this.stopped) return;
-    if (this.speech?.busy || this.responding) {
+    if (this.speech?.busy || this.remotePlaying || this.responding) {
       this.speech?.cancel();
+      if (this.voiceOutput === "realtime") {
+        this.send({ type: "output_audio_buffer.clear" });
+        this.remotePlaying = false;
+        this.update({ audioPlaying: false });
+      }
       this.interrupted = true;
       if (this.responding) this.send({ type: "response.cancel" });
     }
@@ -430,6 +439,7 @@ export class Consultation {
       return;
     }
     this.stopped = false;
+    this.voiceOutput = getVoiceOutput();
     const generation = ++this.generation;
     const stale = () => this.stopped || generation !== this.generation;
     this.show(
@@ -458,37 +468,48 @@ export class Consultation {
       this.stream = stream;
       this.pc = new RTCPeerConnection();
       stream.getTracks().forEach((t) => this.pc!.addTrack(t, stream));
-      this.speech = new SpeechPlayer(this.audio, {
-        destination: this.audio.destination,
-        streamSegment: (text, responseId, index, signal) =>
-          streamSpeech(s.readingId, text, responseId, index, signal),
-        onState: (busy: boolean) => {
-          if (!this.stopped)
-            this.update({
-              audioPlaying: busy ? this.view.audioPlaying : false,
-              status: busy
-                ? "레나가 생각하는 중"
-                : this.responding
+      if (this.voiceOutput === "realtime") {
+        this.pc.ontrack = (event) => {
+          if (stale() || event.track.kind !== "audio") return;
+          this.remoteAudio?.disconnect();
+          this.remoteAudio = this.audio!.createMediaStreamSource(
+            event.streams[0] || new MediaStream([event.track]),
+          );
+          this.remoteAudio.connect(this.audio!.destination);
+        };
+      } else {
+        this.speech = new SpeechPlayer(this.audio, {
+          destination: this.audio.destination,
+          streamSegment: (text, responseId, index, signal) =>
+            streamSpeech(s.readingId, text, responseId, index, signal),
+          onState: (busy: boolean) => {
+            if (!this.stopped)
+              this.update({
+                audioPlaying: busy ? this.view.audioPlaying : false,
+                status: busy
                   ? "레나가 생각하는 중"
-                  : "공주 얘기 듣는 중",
+                  : this.responding
+                    ? "레나가 생각하는 중"
+                    : "공주 얘기 듣는 중",
+              });
+          },
+          onError: (error: Error) => this.failMessage(error),
+          onCaption: (text, segmentStarted) => {
+            if (this.stopped) return;
+            if (!segmentStarted) {
+              this.update({ caption: text });
+              return;
+            }
+            if (this.view.phase === "reading" && this.view.active.length === 1)
+              this.readingPlaybackSlot = this.view.active[0];
+            this.update({
+              caption: text,
+              audioPlaying: true,
+              status: "레나가 말하는 중",
             });
-        },
-        onError: (error: Error) => this.failMessage(error),
-        onCaption: (text, segmentStarted) => {
-          if (this.stopped) return;
-          if (!segmentStarted) {
-            this.update({ caption: text });
-            return;
-          }
-          if (this.view.phase === "reading" && this.view.active.length === 1)
-            this.readingPlaybackSlot = this.view.active[0];
-          this.update({
-            caption: text,
-            audioPlaying: true,
-            status: "레나가 말하는 중",
-          });
-        },
-      });
+          },
+        });
+      }
       if (stale()) return;
       this.dc = this.pc.createDataChannel("oai-events");
       this.dc.onmessage = (m) => {
@@ -512,6 +533,7 @@ export class Consultation {
       const { answer, connectionToken } = await connectRealtime(
         s.readingId,
         this.pc.localDescription!.sdp,
+        this.voiceOutput,
       );
       if (stale()) return;
       await this.pc.setRemoteDescription({ type: "answer", sdp: answer });
@@ -597,7 +619,37 @@ export class Consultation {
     }
     const current =
       e.response_id === this.responseId && !this.interrupted && !this.stopped;
-    if (e.type === "response.output_text.delta" && current) {
+    if (this.voiceOutput === "realtime" && current) {
+      if (e.type === "response.output_audio_transcript.delta") {
+        this.realtimeSpeechBuffer += e.delta || "";
+        this.update({ caption: displaySpeech(this.realtimeSpeechBuffer) });
+      }
+      if (e.type === "output_audio_buffer.started") {
+        this.remotePlaying = true;
+        if (this.view.phase === "reading" && this.view.active.length === 1)
+          this.readingPlaybackSlot = this.view.active[0];
+        this.update({ audioPlaying: true, status: "레나가 말하는 중" });
+      }
+    }
+    if (
+      this.voiceOutput === "realtime" &&
+      !this.stopped &&
+      e.response_id === this.responseId &&
+      ["output_audio_buffer.stopped", "output_audio_buffer.cleared"].includes(
+        e.type,
+      )
+    ) {
+      this.remotePlaying = false;
+      this.update({
+        audioPlaying: false,
+        status: this.responding ? "레나가 생각하는 중" : "공주 얘기 듣는 중",
+      });
+    }
+    if (
+      this.voiceOutput === "typecast" &&
+      e.type === "response.output_text.delta" &&
+      current
+    ) {
       this.realtimeSpeechBuffer += e.delta || "";
       // Batch short sentences from one reply before sending them to Typecast.
       const targetLength = 100;
@@ -616,11 +668,20 @@ export class Consultation {
         this.realtimeSpeechBuffer = this.realtimeSpeechBuffer.slice(consumed);
       }
     }
-    if (e.type === "response.output_text.done" && current) {
-      const text = displaySpeech(e.text || "");
+    if (
+      current &&
+      ((this.voiceOutput === "typecast" &&
+        e.type === "response.output_text.done") ||
+        (this.voiceOutput === "realtime" &&
+          e.type === "response.output_audio_transcript.done"))
+    ) {
+      const text = displaySpeech(e.transcript || e.text || "");
       s.transcript.push("레나: " + text);
       appendNote(s, "assistant", text, this.responseContext);
-      if (/[\p{L}\p{N}]/u.test(this.realtimeSpeechBuffer))
+      if (
+        this.voiceOutput === "typecast" &&
+        /[\p{L}\p{N}]/u.test(this.realtimeSpeechBuffer)
+      )
         this.speech?.append(this.realtimeSpeechBuffer, this.responseId);
       this.realtimeSpeechBuffer = "";
       this.persist();
@@ -653,6 +714,8 @@ export class Consultation {
       this.readingPlaybackSlot = 0;
       this.realtimeSpeechBuffer = "";
       this.speech?.cancel();
+      this.remotePlaying = false;
+      this.update({ audioPlaying: false });
       this.pending = false;
       if (this.responding) this.send({ type: "response.cancel" });
       this.update({ status: "공주 얘기 듣는 중" });
@@ -959,6 +1022,10 @@ export class Consultation {
     );
 
     this.speech?.close();
+    this.remoteAudio?.disconnect();
+    this.remoteAudio = undefined;
+    this.remotePlaying = false;
+    if (this.voiceOutput === "realtime") this.send({ type: "output_audio_buffer.clear" });
     this.stream?.getTracks().forEach((t) => t.stop());
     clearInterval(this.timer);
     this.view.session.report = this.fallback();
@@ -1063,9 +1130,16 @@ export class Consultation {
     clearTimeout(this.connectTimer);
     clearTimeout(this.heartbeatTimer);
     this.heartbeatAbort?.abort();
-    if (this.pc) this.pc.onconnectionstatechange = null;
+    if (this.pc) {
+      this.pc.onconnectionstatechange = null;
+      this.pc.ontrack = null;
+    }
+    this.remoteAudio?.disconnect();
+    this.remoteAudio = undefined;
+    this.remotePlaying = false;
     if (this.recorder?.state === "recording") this.recorder.stop();
     this.speech?.close();
+    this.speech = undefined;
     this.dc?.close();
     this.pc?.close();
     this.stream?.getTracks().forEach((t) => t.stop());
