@@ -161,7 +161,17 @@ def create_voice_connection(
                         "tool_choice": "auto",
                         "output_modalities": ["text"],
                         "audio": {"input": {
-                            "turn_detection": {"type": "semantic_vad", "eagerness": "medium"},
+                            # Filter noise before VAD. Semantic VAD has no configurable
+                            # activation threshold; eagerness only affects turn endings.
+                            "noise_reduction": {"type": settings.openai_input_noise_reduction},
+                            "turn_detection": {
+                                "type": "server_vad",
+                                "threshold": settings.openai_vad_threshold,
+                                "prefix_padding_ms": 300,
+                                "silence_duration_ms": 600,
+                                "create_response": True,
+                                "interrupt_response": True,
+                            },
                             "transcription": {"model": "gpt-4o-mini-transcribe", "language": "ko"},
                         }},
                     }), "application/json"),
