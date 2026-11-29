@@ -1,3 +1,6 @@
+import pytest
+
+
 def create_consultation(client):
     response = client.post("/api/v1/consultations", json={"consent_version": "2026-11"})
     assert response.status_code == 201, response.text
@@ -503,7 +506,8 @@ def test_voice_connection_requires_pinned_prompt(authenticated_client, db_sessio
     upstream.assert_not_called()
 
 
-def test_voice_connection_and_typecast_limits(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+@pytest.mark.parametrize("vad_threshold,noise_reduction", [(0.7, "far_field"), (0.8, "near_field")])
+def test_voice_connection_and_typecast_limits(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt, vad_threshold, noise_reduction):
     import json
 
     import httpx
@@ -519,6 +523,8 @@ def test_voice_connection_and_typecast_limits(authenticated_client, db_session, 
         "typecast_api_key": "test-typecast-key",
         "typecast_voice_id": "test-voice",
         "typecast_model": "ssfm-v30",
+        "openai_vad_threshold": vad_threshold,
+        "openai_input_noise_reduction": noise_reduction,
         "voice_connections_per_consultation": 2,
         "voice_connections_per_account_day": 2,
         "tts_characters_per_consultation": 10,
@@ -569,7 +575,15 @@ def test_voice_connection_and_typecast_limits(authenticated_client, db_session, 
         "tool_choice": "auto",
         "output_modalities": ["text"],
         "audio": {"input": {
-            "turn_detection": {"type": "semantic_vad", "eagerness": "medium"},
+            "noise_reduction": {"type": noise_reduction},
+            "turn_detection": {
+                "type": "server_vad",
+                "threshold": vad_threshold,
+                "prefix_padding_ms": 300,
+                "silence_duration_ms": 600,
+                "create_response": True,
+                "interrupt_response": True,
+            },
             "transcription": {"model": "gpt-4o-mini-transcribe", "language": "ko"},
         }},
     }
