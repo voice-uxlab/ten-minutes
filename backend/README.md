@@ -96,7 +96,25 @@ OPENAI_REALTIME_PROMPT_ID=pmpt_6b05b9cb92ec819499e176f52029ce1e02bea492ff9326d0
 OPENAI_REALTIME_PROMPT_VERSION=5
 ```
 
-버전을 명시하지 않으면 세션을 만들지 않습니다. `OPENAI_API_KEY`는 위 프롬프트 버전에 접근 가능한 프로젝트의 키여야 합니다. 앱에서 모델, 텍스트 출력, 한국어 전사, semantic VAD 및 함수 정의를 명시하므로 프롬프트의 중복 설정은 덮어씁니다. 들리는 음성은 기존 Typecast 설정을 사용합니다. 세션 시작 시 로컬 지시문을 보내지 않습니다. [기존 프롬프트](app/prompts/tarot_reader.md)는 보관용이며 자동 대체용이 아닙니다. 별도 리포트 응답의 지시문은 유지합니다.
+버전을 명시하지 않으면 세션을 만들지 않습니다. `OPENAI_API_KEY`는 위 프롬프트 버전에 접근 가능한 프로젝트의 키여야 합니다. 앱에서 모델, 텍스트 출력, 한국어 전사, server VAD·잡음 제거 및 함수 정의를 명시하므로 프롬프트의 중복 설정은 덮어씁니다. 들리는 음성은 기존 Typecast 설정을 사용합니다. 세션 시작 시 로컬 지시문을 보내지 않습니다. [기존 프롬프트](app/prompts/tarot_reader.md)는 보관용이며 자동 대체용이 아닙니다. 별도 리포트 응답의 지시문은 유지합니다.
+
+
+### 작은 잡음에 의한 음성 중단 줄이기
+
+Realtime 입력에 잡음 제거와 `server_vad`를 명시합니다. 프론트의 에코 제거·잡음 억제·자동 음량 조절은 유지합니다.
+
+```env
+OPENAI_VAD_THRESHOLD=0.7
+OPENAI_INPUT_NOISE_REDUCTION=far_field
+```
+
+- `OPENAI_VAD_THRESHOLD`: 0~1. 높을수록 발화를 시작하는 데 더 큰 음성이 필요합니다. 기본값 0.7은 초기 조정값이며 실제 소음 환경에서 검증한 값이 아닙니다. 너무 높이면 작은 목소리와 짧은 번호 응답을 놓칠 수 있습니다.
+- `OPENAI_INPUT_NOISE_REDUCTION`: 기본 `far_field`는 스피커폰처럼 마이크에서 떨어진 사용을 가정합니다. 입 가까이 사용하는 헤드셋은 `near_field`로 조정할 수 있습니다.
+- 문장 의미로 발화 종료를 판단하던 `semantic_vad`에서 음량 기반 `server_vad`로 변경합니다. 발화 종료는 600ms 침묵으로 판단하고, 시작 전 300ms 오디오를 포함합니다. 긴 생각 멈춤을 문맥으로 기다리는 동작은 달라질 수 있습니다.
+- 사용자 끼어들기는 유지합니다. `speech_started`가 감지되면 기존 프론트 코드가 Typecast 재생과 응답을 취소합니다. 이 변경은 잘못된 감지 빈도를 줄이기 위한 설정이며, 모든 잡음이나 주변 사람의 말을 구별한다고 보장하지 않습니다.
+- 백엔드 재시작·배포 후 새로 연결한 통화에 적용됩니다. 검증은 조용한 발화, 짧은 카드 번호, 키보드·팬 소음, 스피커 재생 중 실제 끼어들기를 각각 확인합니다.
+
+공식 문서: [VAD](https://developers.openai.com/api/docs/guides/realtime-vad), [입력 잡음 제거](https://developers.openai.com/api/reference/resources/realtime/subresources/calls/methods/create).
 
 
 ## 구현된 API 범위

@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     openai_realtime_model: str = "gpt-realtime"
     openai_realtime_prompt_id: str = ""
     openai_realtime_prompt_version: str = ""
+    openai_vad_threshold: float = Field(default=0.7, ge=0, le=1)
+    openai_input_noise_reduction: Literal["near_field", "far_field"] = "far_field"
     openai_report_model: str = "gpt-4.1-mini"
     typecast_api_key: Optional[str] = None
     typecast_voice_id: Optional[str] = None
