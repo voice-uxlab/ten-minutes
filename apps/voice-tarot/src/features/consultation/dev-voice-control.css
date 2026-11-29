@@ -1,0 +1,118 @@
+.dev-voice-fab {
+  position: fixed;
+  right: max(16px, calc((100vw - 430px) / 2 + 16px));
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 76px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid #ffffff50;
+  border-radius: 999px;
+  color: #fff;
+  background: #373038;
+  box-shadow: 0 4px 20px #0008;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.dev-voice-fab > span:first-child {
+  font-size: 21px;
+}
+.dev-voice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: #0004;
+}
+.dev-voice-popover {
+  position: fixed;
+  right: max(16px, calc((100vw - 430px) / 2 + 16px));
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  z-index: 61;
+  width: min(330px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid #ffffff40;
+  border-radius: 20px;
+  color: #fff;
+  background: #262127;
+  box-shadow: 0 12px 40px #0009;
+}
+.dev-voice-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dev-voice-title-row h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.dev-voice-close {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font-size: 26px;
+  cursor: pointer;
+}
+.dev-voice-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 16px 0;
+}
+.dev-voice-option small {
+  display: block;
+  margin-top: 6px;
+  color: #c9c1cc;
+  font-size: 12px;
+}
+.dev-voice-switch {
+  flex-shrink: 0;
+  width: 56px;
+  height: 44px;
+  padding: 9px 4px;
+  border: 0;
+  border-radius: 24px;
+  background: #635b65;
+  cursor: pointer;
+}
+.dev-voice-switch span {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translateX(0);
+  transition: transform 150ms;
+}
+.dev-voice-switch[aria-checked="true"] {
+  background: #985779;
+}
+.dev-voice-switch[aria-checked="true"] span {
+  transform: translateX(22px);
+}
+.dev-voice-popover > p {
+  margin: 16px 0 0;
+  color: #c9c1cc;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.dev-voice-fab:focus-visible,
+.dev-voice-switch:focus-visible,
+.dev-voice-close:focus-visible {
+  outline: 2px solid #ffb8dd;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dev-voice-switch span {
+    transition: none;
+  }
+}

@@ -1027,3 +1027,49 @@ def test_validation_and_unmatched_route_logs_hide_user_input(authenticated_clien
     messages = [record.getMessage() for record in caplog.records if record.name == "app.errors"]
     assert any("route=<unmatched>" in message for message in messages)
     assert all("private-" not in message for message in messages)
+
+
+@pytest.mark.parametrize("environment,enabled,expected", [
+    ("local", True, 201), ("development", True, 201),
+    ("local", False, 403), ("production", True, 403), ("preview", True, 403),
+])
+def test_development_realtime_audio_without_typecast(
+    authenticated_client, monkeypatch, hosted_realtime_prompt, environment, enabled, expected
+):
+    import json
+    import httpx
+    from app.config import get_settings
+
+    client, _ = authenticated_client
+    settings = get_settings()
+    for name, value in {
+        "app_env": environment,
+        "dev_realtime_audio_enabled": enabled,
+        "openai_api_key": "test-openai-key",
+        "typecast_api_key": None,
+        "typecast_voice_id": None,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    calls = []
+
+    def provider_response(self, url, **kwargs):
+        calls.append((url, kwargs))
+        return httpx.Response(201, text="v=0\r\nanswer", headers={"Location": "/v1/realtime/calls/rtc_dev_audio"})
+
+    monkeypatch.setattr(httpx.Client, "post", provider_response)
+    consultation = client.request("POST", "/api/v1/consultations", json={"consent_version": "2026-11"}).json()
+    path = f"/api/v1/consultations/{consultation['id']}/realtime-connection"
+    response = client.request("POST", path, json={"sdp": "v=0\r\noffer", "voice_output": "realtime"})
+    assert response.status_code == expected
+    if expected == 201:
+        session = json.loads(calls[0][1]["files"]["session"][1])
+        assert session["output_modalities"] == ["audio"]
+        assert session["audio"]["output"]["voice"] == "marin"
+        assert session["prompt"] == hosted_realtime_prompt
+        assert len(calls) == 1
+    else:
+        assert response.json()["error"]["code"] == "DEV_VOICE_DISABLED"
+        assert calls == []
+    # Default Typecast connections must still require Typecast credentials.
+    assert client.request("POST", path, json={"sdp": "v=0\r\noffer"}).status_code == 503
+    assert client.request("POST", path, json={"sdp": "v=0\r\noffer", "voice_output": "invalid"}).status_code == 422

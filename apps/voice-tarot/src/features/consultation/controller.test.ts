@@ -1,3 +1,4 @@
+import { setVoiceOutput } from "./voice-output";
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -50,6 +51,11 @@ const consultationId = "12345678-1234-4321-8123-123456789abc";
 const pathPrefix = `/api/v1/consultations/${consultationId}`;
 const sends: Record<string, unknown>[] = [];
 class Peer {
+  static latest: Peer;
+  ontrack?: ((event: RTCTrackEvent) => void) | null;
+  constructor() {
+    Peer.latest = this;
+  }
   localDescription = { sdp: "offer" };
   connectionState = "connected";
   onconnectionstatechange?: () => void;
@@ -75,6 +81,7 @@ class Peer {
   close() {}
 }
 beforeEach(async () => {
+  setVoiceOutput("typecast");
   localStorage.clear();
   sessionStorage.clear();
   queryClient.clear();
@@ -803,4 +810,82 @@ test("requests a wrap-up at nine minutes and ends at the original deadline", asy
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("development Realtime audio plays remote media and saves transcripts without Typecast", async () => {
+  mockRealtime();
+  setVoiceOutput("realtime");
+  const connect = vi.fn();
+  const disconnect = vi.fn();
+  const createSource = vi.fn(() => ({ connect, disconnect }));
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      destination = {};
+      createMediaStreamSource = createSource;
+      async resume() {}
+      async close() {}
+    },
+  );
+  controller = new Consultation(await session());
+  await controller.start();
+  const request = vi
+    .mocked(fetch)
+    .mock.calls.find(([url]) => url === `${pathPrefix}/realtime-connection`);
+  expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+    voice_output: "realtime",
+  });
+  const stream = {} as MediaStream;
+  Peer.latest.ontrack?.({
+    track: { kind: "audio" },
+    streams: [stream],
+  } as unknown as RTCTrackEvent);
+  expect(createSource).toHaveBeenCalledWith(stream);
+  expect(connect).toHaveBeenCalledOnce();
+  await controller.event({
+    type: "response.created",
+    response: { id: "audio-1" },
+  });
+  await controller.event({
+    type: "output_audio_buffer.started",
+    response_id: "audio-1",
+  });
+  expect(controller.getSnapshot().audioPlaying).toBe(true);
+  await controller.event({
+    type: "response.output_audio_transcript.delta",
+    response_id: "audio-1",
+    delta: "고민을 말해줘.",
+  });
+  expect(controller.getSnapshot().caption).toBe("고민을 말해줘.");
+  await controller.event({
+    type: "response.output_audio_transcript.done",
+    response_id: "audio-1",
+    transcript: "고민을 말해줘.",
+  });
+  expect(controller.getSnapshot().session.transcript).toContain(
+    "레나: 고민을 말해줘.",
+  );
+  await controller.event({
+    type: "response.done",
+    response: { id: "audio-1", status: "completed" },
+  });
+  await controller.event({
+    type: "output_audio_buffer.stopped",
+    response_id: "audio-1",
+  });
+  expect(controller.getSnapshot().audioPlaying).toBe(false);
+  await controller.event({ type: "response.created", response: { id: "audio-2" } });
+  await controller.event({ type: "output_audio_buffer.started", response_id: "audio-2" });
+  controller.note("새 질문으로 바꿔줘.");
+  expect(sends).toContainEqual({ type: "output_audio_buffer.clear" });
+  expect(controller.getSnapshot().audioPlaying).toBe(false);
+  await controller.event({ type: "response.output_audio_transcript.done", response_id: "audio-2", transcript: "중단된 답변" });
+  expect(controller.getSnapshot().session.transcript).not.toContain("레나: 중단된 답변");
+  expect(audioMock.appended).toEqual([]);
+  expect(
+    vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/tts/")),
+  ).toBe(false);
+  controller.dispose();
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(Peer.latest.ontrack).toBeNull();
 });

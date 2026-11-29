@@ -353,6 +353,7 @@ class ClientEventResponse(StrictModel):
 
 
 class RealtimeConnectionRequest(StrictModel):
+    voice_output: Literal["typecast", "realtime"] = "typecast"
     sdp: str = Field(min_length=8, max_length=65536, description="WebRTC SDP offer")
 
     @field_validator("sdp")

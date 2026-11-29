@@ -1,3 +1,4 @@
+import type { VoiceOutput } from "@/features/consultation/voice-output";
 import { applyReading } from "../../shared/reading.ts";
 import { cardInfo } from "../../shared/state.ts";
 import { makePlan } from "../../shared/spreads.ts";
@@ -195,11 +196,15 @@ export async function consultationCommand(
   return result;
 }
 
-export async function connectRealtime(id: string, sdp: string) {
+export async function connectRealtime(
+  id: string,
+  sdp: string,
+  voiceOutput: VoiceOutput = "typecast",
+) {
   const response = await fastApiJson<Response>(
     `${path(id)}/realtime-connection`,
     "POST",
-    { sdp },
+    { sdp, voice_output: voiceOutput },
     undefined,
     AbortSignal.timeout(25000),
     "response",
