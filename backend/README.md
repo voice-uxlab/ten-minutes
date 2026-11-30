@@ -11,7 +11,7 @@ cd backend
 cp .env.example .env
 uv sync --locked
 uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --port 8000
+uv run uvicorn app.main:app --reload --port 8000 --no-access-log
 ```
 
 - Health check: `GET http://localhost:8000/health`

@@ -60,25 +60,20 @@ MVP 부하 테스트는 사용자 약 100명과 동시 상담 10명을 기준으
 
 ## 9. 모니터링 수집 항목
 
-### 9.1 구조화 로그
+### 9.1 API 요청 로그
 
-FastAPI는 요청마다 한 줄짜리 JSON 로그를 Vercel Logs에 남긴다. PostgreSQL에는 요청 로그를 복제하지 않는다.
+FastAPI는 `dev` 브랜치의 Vercel Preview 배포에서만 요청마다 한 줄짜리 로그를 남긴다.
+로그 레벨은 2xx/3xx에서 `INFO`, 4xx에서 `WARNING`, 5xx에서 `ERROR`를 사용한다.
+`duration_ms`는 응답 헤더까지 걸린 시간이다. `request_id`는 서버에서 생성하며 `route`는
+라우트 템플릿을 사용한다. 일치하는 라우트가 없으면 `<unmatched>`로 기록한다.
 
-```json
-{
-  "timestamp": "2026-11-10T10:05:30Z",
-  "level": "ERROR",
-  "event": "realtime_client_secret_failed",
-  "request_id": "req_...",
-  "consultation_id": "52eeb1b0-...",
-  "user_id_hash": "sha256:...",
-  "provider": "openai",
-  "upstream_status": 502,
-  "duration_ms": 821
-}
+```text
+2026-11-30T01:15:30Z INFO    app.requests api_request method=GET status=200 route=/health duration_ms=3.42 request_id=req_...
+2026-11-30T01:15:31Z WARNING app.requests api_request method=GET status=404 route=/api/v1/shares/{token} duration_ms=12.61 request_id=req_...
+2026-11-30T01:15:32Z ERROR   app.requests api_request method=POST status=503 route=/api/v1/consultations duration_ms=28.09 request_id=req_...
 ```
 
-금지 필드: OAuth token, OpenAI/Typecast API key와 client secret, 세션 쿠키, Typecast 합성 텍스트, 원문 고민, transcript, 리포트 본문, 이메일, 전화번호.
+원본 경로, 쿼리 문자열, 헤더, 쿠키, IP 주소, 사용자·상담 식별자, 요청·응답 본문은 요청 로그에서 제외한다.
 
 ### 9.2 PostgreSQL 최소 상담 이벤트
 
