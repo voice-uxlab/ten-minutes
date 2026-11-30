@@ -85,6 +85,18 @@ SESSION_COOKIE_SAMESITE=none
 
 서로 다른 HTTPS 도메인에 프론트엔드와 백엔드를 배포하는 경우 `SESSION_COOKIE_SECURE=true`와 `SESSION_COOKIE_SAMESITE=none`을 사용해야 합니다. OAuth Provider에는 백엔드 origin을 기준으로 callback URL을 등록합니다.
 
+### `dev` API 요청 로그
+
+백엔드는 Vercel의 `VERCEL_ENV=preview`와 `VERCEL_GIT_COMMIT_REF=dev`가 모두 일치할 때
+`api_request` 로그를 한 줄씩 출력합니다. `ten-minutes-api`의 Environment Variables 설정에서
+시스템 환경변수 자동 노출을 켜면 Git 배포 시 두 값이 제공됩니다.
+[Vercel 시스템 환경변수](https://vercel.com/docs/environment-variables/system-environment-variables)
+
+Logs 탭에서 `api_request`를 검색하면 상태 코드에 따라 메시지에 `INFO`(2xx/3xx),
+`WARNING`(4xx), `ERROR`(5xx)가 표시됩니다. Vercel은 stdout 메시지를 `info`로 수집하고,
+요청 행은 4xx를 경고, 5xx를 오류로 표시합니다. Vercel 자체의 `Request Path`는 실제 요청
+경로를 표시할 수 있습니다. [Vercel Runtime Logs](https://vercel.com/docs/logs/runtime)
+
 
 ## Vercel Preview Protection
 
