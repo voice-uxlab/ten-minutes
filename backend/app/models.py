@@ -46,6 +46,8 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(16), default="USER")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    withdrawn_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    withdrawal_reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
     identities: Mapped[list["AuthIdentity"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 

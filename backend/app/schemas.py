@@ -120,6 +120,24 @@ class UpdateCurrentUserRequest(StrictModel):
         return self
 
 
+class WithdrawCurrentUserRequest(StrictModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    reason: str = Field(
+        min_length=1,
+        max_length=500,
+        description="Required withdrawal reason, with surrounding whitespace removed",
+        examples=["서비스를 더 이상 사용하지 않아요."],
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def reject_null_character(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("reason must not contain null characters")
+        return value
+
+
 class CreateConsultationRequest(StrictModel):
     consent_version: str = Field(
         min_length=1,

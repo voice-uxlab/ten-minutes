@@ -28,6 +28,7 @@ PROVIDERS = {
         "authorize": "https://kauth.kakao.com/oauth/authorize",
         "token": "https://kauth.kakao.com/oauth/token",
         "profile": "https://kapi.kakao.com/v2/user/me",
+        "unlink": "https://kapi.kakao.com/v1/user/unlink",
     },
 }
 
@@ -43,6 +44,53 @@ def oauth_cookie_name(provider: str, settings: Settings) -> str:
 
 def aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def clear_session_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(
+        settings.session_cookie_name,
+        path="/",
+        secure=settings.session_cookie_secure,
+        httponly=True,
+        samesite=settings.session_cookie_samesite,
+    )
+
+
+def lock_active_user(db: Session, user_id: str) -> User:
+    user = db.scalar(select(User).where(
+        User.id == user_id, User.withdrawn_at.is_(None),
+    ).with_for_update().execution_options(populate_existing=True))
+    if user is None:
+        raise APIError(401, "AUTHENTICATION_REQUIRED", "Authentication is required.")
+    return user
+
+
+def unlink_kakao_account(provider_user_id: str, settings: Settings) -> None:
+    if not settings.kakao_admin_key:
+        raise APIError(503, "KAKAO_UNLINK_NOT_CONFIGURED", "Kakao account unlink is not configured.")
+    try:
+        response = httpx.post(
+            PROVIDERS["kakao"]["unlink"],
+            headers={"Authorization": f"KakaoAK {settings.kakao_admin_key.get_secret_value()}"},
+            data={"target_id_type": "user_id", "target_id": provider_user_id},
+            timeout=5,
+        )
+    except httpx.TimeoutException as exc:
+        raise APIError(504, "KAKAO_UNLINK_TIMEOUT", "Kakao account unlink timed out.") from exc
+    except httpx.RequestError as exc:
+        raise APIError(502, "KAKAO_UNLINK_FAILED", "Failed to unlink the Kakao account.") from exc
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        if response.is_success and str(payload.get("id")) == provider_user_id:
+            return
+        # The user may have disconnected outside the service or retried after a failed DB commit.
+        if response.status_code == 400 and payload.get("code") == -101:
+            return
+    raise APIError(502, "KAKAO_UNLINK_FAILED", "Failed to unlink the Kakao account.", upstream_status=response.status_code)
 
 
 def frontend_auth_error_url(settings: Settings, request_id: str) -> str:
@@ -100,7 +148,7 @@ def current_user_optional(
         or aware(service_session.expires_at) <= datetime.now(timezone.utc)
     ):
         return None
-    return db.get(User, service_session.user_id)
+    return db.scalar(select(User).where(User.id == service_session.user_id, User.withdrawn_at.is_(None)))
 
 
 def current_user(
@@ -272,6 +320,7 @@ async def exchange_profile(
             400,
             examples={"invalid_state": ("OAUTH_STATE_INVALID", "The OAuth state is invalid or has expired.")},
         ),
+        401: error_response(401),
         404: error_response(
             404,
             examples={"provider_not_found": ("AUTH_PROVIDER_NOT_FOUND", "The authentication provider is not supported.")},
@@ -343,16 +392,18 @@ async def callback(
         )
     )
     if identity:
-        user = db.get(User, identity.user_id)
+        user_id = identity.user_id
+        lock_active_user(db, user_id)
     else:
         user = User(addressing_mode="DEFAULT", nickname=None)
         db.add(user)
         db.flush()
-        db.add(AuthIdentity(user_id=user.id, provider=provider, provider_user_id=provider_user_id))
+        user_id = user.id
+        db.add(AuthIdentity(user_id=user_id, provider=provider, provider_user_id=provider_user_id))
     raw_session = secrets.token_urlsafe(48)
     db.add(
         ServiceSession(
-            user_id=user.id,
+            user_id=user_id,
             token_hash=token_hash(raw_session),
             expires_at=datetime.now(timezone.utc) + timedelta(days=settings.session_ttl_days),
         )
@@ -391,12 +442,6 @@ def logout(
         if service_session and service_session.revoked_at is None:
             service_session.revoked_at = datetime.now(timezone.utc)
             db.commit()
-    response.delete_cookie(
-        settings.session_cookie_name,
-        path="/",
-        secure=settings.session_cookie_secure,
-        httponly=True,
-        samesite=settings.session_cookie_samesite,
-    )
+    clear_session_cookie(response, settings)
     response.status_code = 204
     return response

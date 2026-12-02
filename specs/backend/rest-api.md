@@ -54,6 +54,7 @@
 | 인증 | POST | `/api/v1/auth/logout` | 서비스 세션 종료 | 204 |
 | 사용자 | GET | `/api/v1/users/me` | 현재 사용자 조회 | 200 |
 | 사용자 | PATCH | `/api/v1/users/me` | 호칭과 필수 동의 갱신 | 200 |
+| 사용자 | POST | `/api/v1/users/me/withdrawal` | 카카오 연결 해제 및 탈퇴 사유 기록 | 204 |
 | 상담 | POST | `/api/v1/consultations` | 상담과 서버 덱 생성 | 201 |
 | 상담 | GET | `/api/v1/consultations` | 내 상담 및 리포트 목록 | 200 |
 | 상담 | GET | `/api/v1/consultations/{consultation_id}` | 상담, 카드, 리포트 상태 조회 | 200 |

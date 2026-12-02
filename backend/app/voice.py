@@ -11,12 +11,12 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .auth import lock_active_user
 from .config import Settings
 from .errors import APIError, current_request_id
 from .models import (
     Consultation,
     RealtimeCall,
-    User,
     VoiceAccountUsage,
     ensure_utc,
     uuid_string,
@@ -35,10 +35,6 @@ def active_consultation(consultation: Consultation) -> None:
         raise APIError(409, "CONSULTATION_STATE_CONFLICT", "The consultation has ended.")
     if consultation.call_ends_at <= datetime.now(timezone.utc):
         raise APIError(409, "CONSULTATION_EXPIRED", "The ten-minute consultation has expired.")
-
-
-def lock_account(db: Session, user_id: str) -> None:
-    db.scalar(select(User.id).where(User.id == user_id).with_for_update())
 
 
 def lock_consultation(db: Session, consultation_id: str, user_id: str) -> Consultation:
@@ -65,7 +61,7 @@ def locked_daily_usage(db: Session, user_id: str, now: datetime) -> VoiceAccount
 def reserve_connection(
     db: Session, consultation_id: str, user_id: str, settings: Settings
 ) -> tuple[str, list[str]]:
-    lock_account(db, user_id)
+    lock_active_user(db, user_id)
     consultation = lock_consultation(db, consultation_id, user_id)
     now = datetime.now(timezone.utc)
     active_consultation(consultation)
@@ -308,7 +304,7 @@ def close_consultation_calls(db: Session, consultation_id: str, api_key: str) ->
 def reserve_tts(
     db: Session, consultation_id: str, user_id: str, characters: int, settings: Settings
 ) -> str:
-    lock_account(db, user_id)
+    lock_active_user(db, user_id)
     consultation = lock_consultation(db, consultation_id, user_id)
     now = datetime.now(timezone.utc)
     active_consultation(consultation)

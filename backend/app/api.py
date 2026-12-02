@@ -9,23 +9,25 @@ import anyio
 import httpx
 from fastapi import APIRouter, Depends, Header, Path as PathParameter, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from .auth import current_user
+from .auth import clear_session_cookie, current_user, lock_active_user, unlink_kakao_account
 from .config import Settings, get_settings
 from .database import get_db
 from .errors import APIError
 from .models import (
+    AuthIdentity,
     Consultation,
     ConsultationCard,
     ConsultationEvent,
     ConsultationReport,
     ConsultationReportDraft,
     RealtimeCall,
+    ServiceSession,
     ShareLink,
     TarotCard,
     User,
@@ -56,6 +58,7 @@ from .schemas import (
     TTSRequest,
     UpdateCurrentUserRequest,
     VoiceHeartbeatRequest,
+    WithdrawCurrentUserRequest,
 )
 from .serializers import (
     card_response,
@@ -137,11 +140,76 @@ def update_me(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
+    user = lock_active_user(db, user.id)
     user.addressing_mode = body.addressing_mode.value
     user.nickname = body.nickname
     user.consent_version = body.consent_version
     db.commit()
     return user_response(user)
+
+
+@router.post(
+    "/users/me/withdrawal",
+    status_code=204,
+    tags=["users"],
+    summary="Withdraw the current account",
+    description="Unlinks Kakao, records the withdrawal reason, revokes all service sessions, and clears the browser session cookie.",
+    responses={
+        403: error_response(403),
+        422: VALIDATION_RESPONSE,
+        502: error_response(
+            502, examples={"unlink_failed": ("KAKAO_UNLINK_FAILED", "Failed to unlink the Kakao account.")},
+        ),
+        503: error_response(
+            503, examples={"unlink_not_configured": ("KAKAO_UNLINK_NOT_CONFIGURED", "Kakao account unlink is not configured.")},
+        ),
+        504: error_response(
+            504, examples={"unlink_timeout": ("KAKAO_UNLINK_TIMEOUT", "Kakao account unlink timed out.")},
+        ),
+    },
+)
+def withdraw_me(
+    body: WithdrawCurrentUserRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+):
+    origin = request.headers.get("Origin")
+    if origin is not None and origin not in {
+        settings.public_web_origin.rstrip("/"), settings.backend_origin.rstrip("/"),
+    }:
+        raise APIError(403, "FORBIDDEN", "This origin cannot withdraw an account.")
+
+    user = lock_active_user(db, user.id)
+    provider_user_ids = db.scalars(select(AuthIdentity.provider_user_id).where(
+        AuthIdentity.user_id == user.id, AuthIdentity.provider == "kakao",
+    )).all()
+    for provider_user_id in provider_user_ids:
+        unlink_kakao_account(provider_user_id, settings)
+
+    now = datetime.now(timezone.utc)
+    user.withdrawn_at = now
+    user.withdrawal_reason = body.reason
+    user.addressing_mode = "DEFAULT"
+    user.nickname = None
+    db.execute(delete(AuthIdentity).where(AuthIdentity.user_id == user.id))
+    db.execute(update(ServiceSession).where(
+        ServiceSession.user_id == user.id, ServiceSession.revoked_at.is_(None),
+    ).values(revoked_at=now))
+    db.execute(update(Consultation).where(
+        Consultation.user_id == user.id, Consultation.voice_reservation.is_not(None),
+    ).values(voice_reservation=None, voice_reservation_until=None))
+    db.execute(update(RealtimeCall).where(
+        RealtimeCall.consultation_id.in_(select(Consultation.id).where(Consultation.user_id == user.id)),
+        RealtimeCall.closed_at.is_(None), RealtimeCall.hangup_at > now,
+    ).values(hangup_at=now))
+    db.commit()
+
+    clear_session_cookie(response, settings)
+    response.status_code = 204
+    return response
 
 
 @router.post(
@@ -641,7 +709,11 @@ def get_public_share(
     settings: Settings = Depends(get_settings),
 ):
     share = db.scalar(
-        select(ShareLink).where(ShareLink.token_hash == token_hash(token), ShareLink.is_active.is_(True))
+        select(ShareLink).join(Consultation).join(User).where(
+            ShareLink.token_hash == token_hash(token),
+            ShareLink.is_active.is_(True),
+            User.withdrawn_at.is_(None),
+        )
     )
     if not share:
         raise APIError(404, "SHARE_NOT_FOUND", "The share link was not found.")

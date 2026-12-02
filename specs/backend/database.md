@@ -69,7 +69,7 @@
 - **필수** 컬럼은 원칙적으로 `NOT NULL`, **선택** 컬럼은 상태별 값 생성 전까지 `NULL`을 허용한다.
 - 상태, 역할, Provider, 방향처럼 허용값이 정해진 문자열은 FastAPI의 `Enum`과 PostgreSQL `CHECK` 제약조건을 함께 사용한다.
 - `created_at`, `updated_at` 같은 기술 컬럼과 사용자의 실제 행동 시각인 `selected_at`, `ended_at`을 구분한다.
-- 삭제 시각인 `deleted_at`은 현재 MVP에 탈퇴, 소프트 삭제 정책이 없으므로 공통 컬럼으로 추가하지 않는다. 보존, 삭제 정책이 확정되면 별도 migration으로 검토한다.
+- 회원 탈퇴 시각은 `users.withdrawn_at`에 기록한다. 상담과 리포트의 삭제 및 보존 기간은 별도 정책으로 정한다.
 
 ### 6.1 ERD
 
@@ -92,6 +92,8 @@ erDiagram
         varchar ai_processing_consent_version
         timestamptz created_at
         timestamptz updated_at
+        timestamptz withdrawn_at
+        varchar withdrawal_reason
     }
 
     AUTH_IDENTITIES {
@@ -175,6 +177,8 @@ erDiagram
 | `ai_processing_consent_version` | VARCHAR(32) | 선택 | `ai_processing_consent_at`이 있으면 같은 요청에서 반드시 저장 |
 | `created_at` | TIMESTAMPTZ | 필수 | 신규 사용자 수 집계 기준. default `now()` |
 | `updated_at` | TIMESTAMPTZ | 필수 | 호칭, 동의 변경 시 갱신 |
+| `withdrawn_at` | TIMESTAMPTZ | 선택 | 회원 탈퇴 완료 시각 |
+| `withdrawal_reason` | VARCHAR(500) | 선택 | 회원 탈퇴 시 필수로 입력한 사유 |
 
 상담 생성은 `addressing_mode`, `age_confirmed_at`, `ai_processing_consent_at`, `ai_processing_consent_version`이 모두 있을 때만 허용한다. `CUSTOM`이면 `nickname`도 있어야 한다.
 

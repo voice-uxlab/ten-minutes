@@ -87,6 +87,10 @@ OAuth Provider의 프로필 닉네임은 상담용 `nickname`과 구분합니다
 `PATCH /api/v1/users/me`에서 사용자가 `CUSTOM`을 선택했을 때만 저장하며, Provider 이메일은
 현재 수집하거나 저장하지 않습니다.
 
+회원 탈퇴 API가 카카오 앱 연결을 해제할 수 있도록 기존 카카오 앱의 서비스 앱 어드민 키를
+백엔드 환경변수 `KAKAO_ADMIN_KEY`에 설정합니다. 앱 오너는 카카오디벨로퍼스의 앱 관리 페이지
+`앱 > 어드민 키`에서 확인할 수 있습니다. 서비스에서 시작하는 탈퇴는 [연결 해제 REST API](https://developers.kakao.com/docs/ko/kakaologin/rest-api#unlink)를 호출합니다.
+
 음성 상담은 `OPENAI_API_KEY`, `TYPECAST_API_KEY`, `TYPECAST_VOICE_ID`를 백엔드에서 읽습니다. 모델은 `OPENAI_REALTIME_MODEL`과 `TYPECAST_MODEL`로 설정합니다.
 
 음성 상담의 시스템 프롬프트는 OpenAI Realtime에 게시한 `voice-uxlab-lena`를 사용합니다. 로컬 백엔드와 Vercel 백엔드에 아래 값을 설정합니다. 프런트엔드의 `VITE_*` 설정에는 넣지 않습니다.
@@ -119,7 +123,7 @@ OPENAI_INPUT_NOISE_REDUCTION=far_field
 
 ## 구현된 API 범위
 
-- 카카오 OAuth, HttpOnly 서비스 세션, 로그아웃, 사용자 설정
+- 카카오 OAuth, HttpOnly 서비스 세션, 로그아웃, 사용자 설정, 회원 탈퇴
 - 상담 생성/목록/조회/종료
 - 78장 서버 덱, 4개 스프레드, 중복 없는 3장 확정, 카드 순차 공개
 - FastAPI가 생성·종료하는 OpenAI Realtime WebRTC 연결과 상담 도구, Typecast 1.3배 WAV 스트리밍 프록시
