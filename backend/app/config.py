@@ -27,8 +27,7 @@ class Settings(BaseSettings):
 
     openai_api_key: Optional[str] = None
     openai_realtime_model: str = "gpt-realtime"
-    openai_realtime_prompt_id: str = ""
-    openai_realtime_prompt_version: str = ""
+    lena_prompt_version: str = "1"
     dev_realtime_audio_enabled: bool = False
     openai_vad_threshold: float = Field(default=0.7, ge=0, le=1)
     openai_input_noise_reduction: Literal["near_field", "far_field"] = "far_field"

@@ -126,20 +126,33 @@ def close_record(db: Session, call_id: str) -> None:
         db.commit()
 
 
+def _load_realtime_instructions(version: str) -> str:
+    version = version.strip()
+    if not re.fullmatch(r"[1-9][0-9]*", version):
+        raise APIError(
+            503, "REALTIME_PROMPT_NOT_CONFIGURED",
+            "Set a valid LENA_PROMPT_VERSION.",
+        )
+    try:
+        instructions = (PROMPTS / f"lena_v{version}.md").read_bytes().decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise APIError(
+            503, "REALTIME_PROMPT_NOT_CONFIGURED",
+            "The configured Realtime prompt version could not be loaded.",
+        ) from exc
+    if not instructions.strip():
+        raise APIError(
+            503, "REALTIME_PROMPT_NOT_CONFIGURED",
+            "The configured Realtime prompt file is empty.",
+        )
+    return instructions
+
+
 def create_voice_connection(
     db: Session, consultation_id: str, user_id: str, offer: str, settings: Settings,
     voice_output: str = "typecast",
 ) -> tuple[str, str]:
-    prompt_id = settings.openai_realtime_prompt_id.strip()
-    prompt_version = settings.openai_realtime_prompt_version.strip()
-    if not re.fullmatch(r"pmpt_[A-Za-z0-9]+", prompt_id) or not re.fullmatch(
-        r"[1-9][0-9]*", prompt_version
-    ):
-        raise APIError(
-            503, "REALTIME_PROMPT_NOT_CONFIGURED",
-            "Set a valid OPENAI_REALTIME_PROMPT_ID and OPENAI_REALTIME_PROMPT_VERSION.",
-        )
-
+    instructions = _load_realtime_instructions(settings.lena_prompt_version)
     reservation, prior_calls = reserve_connection(db, consultation_id, user_id, settings)
     try:
         with httpx.Client(timeout=10) as client:
@@ -156,7 +169,7 @@ def create_voice_connection(
                     "session": (None, json.dumps({
                         "type": "realtime",
                         "model": settings.openai_realtime_model,
-                        "prompt": {"id": prompt_id, "version": prompt_version},
+                        "instructions": instructions,
                         # Keep the tool contract aligned with the app's executor.
                         "tools": TOOLS,
                         "tool_choice": "auto",
