@@ -476,7 +476,7 @@ def test_unhandled_error_response_hides_internal_exception_details():
     assert b"database-password" not in response.body
 
 
-def test_voice_connection_requires_pinned_prompt(authenticated_client, db_session, monkeypatch):
+def test_voice_connection_rejects_unavailable_prompt(authenticated_client, db_session, monkeypatch):
     from unittest.mock import Mock
 
     import httpx
@@ -492,9 +492,8 @@ def test_voice_connection_requires_pinned_prompt(authenticated_client, db_sessio
     upstream = Mock(side_effect=AssertionError("must not contact OpenAI"))
     monkeypatch.setattr(httpx.Client, "post", upstream)
 
-    for prompt_id, prompt_version in (("", "5"), ("pmpt_test", ""), ("pmpt_test", "latest")):
-        monkeypatch.setattr(settings, "openai_realtime_prompt_id", prompt_id)
-        monkeypatch.setattr(settings, "openai_realtime_prompt_version", prompt_version)
+    for prompt_version in ("", "latest", "../1", "5", "99999"):
+        monkeypatch.setattr(settings, "lena_prompt_version", prompt_version)
         response = client.request(
             "POST", f"/api/v1/consultations/{consultation['id']}/realtime-connection",
             json={"sdp": "v=0\r\noffer"},
@@ -507,7 +506,7 @@ def test_voice_connection_requires_pinned_prompt(authenticated_client, db_sessio
 
 
 @pytest.mark.parametrize("vad_threshold,noise_reduction", [(0.7, "far_field"), (0.8, "near_field")])
-def test_voice_connection_and_typecast_limits(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt, vad_threshold, noise_reduction):
+def test_voice_connection_and_typecast_limits(authenticated_client, db_session, monkeypatch, realtime_instructions, vad_threshold, noise_reduction):
     import json
 
     import httpx
@@ -570,7 +569,7 @@ def test_voice_connection_and_typecast_limits(authenticated_client, db_session, 
     assert model_config == {
         "type": "realtime",
         "model": settings.openai_realtime_model,
-        "prompt": hosted_realtime_prompt,
+        "instructions": realtime_instructions,
         "tools": TOOLS,
         "tool_choice": "auto",
         "output_modalities": ["text"],
@@ -611,7 +610,7 @@ def test_voice_connection_and_typecast_limits(authenticated_client, db_session, 
     assert client.request("POST", connection, json=offer).status_code == 409
 
 
-def test_replace_active_voice_only_connects_after_confirmed_hangup(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+def test_replace_active_voice_only_connects_after_confirmed_hangup(authenticated_client, db_session, monkeypatch, realtime_instructions):
     from datetime import datetime, timedelta, timezone
     from unittest.mock import Mock
     import httpx
@@ -646,7 +645,7 @@ def test_replace_active_voice_only_connects_after_confirmed_hangup(authenticated
     assert connect(old).json()["error"]["code"] == "CONSULTATION_STATE_CONFLICT"
 
 
-def test_deadline_caps_heartbeat_and_rejects_reconnect_but_allows_hangup_retry(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+def test_deadline_caps_heartbeat_and_rejects_reconnect_but_allows_hangup_retry(authenticated_client, db_session, monkeypatch, realtime_instructions):
     from datetime import datetime, timedelta, timezone
     from unittest.mock import Mock
 
@@ -898,7 +897,7 @@ def test_report_cron_ends_abandoned_consultation_and_retries(
     assert db_session.get(ConsultationReportDraft, consultation_id) is None
 
 
-def test_voice_heartbeat_and_cleanup_leave_live_calls_open(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+def test_voice_heartbeat_and_cleanup_leave_live_calls_open(authenticated_client, db_session, monkeypatch, realtime_instructions):
     from datetime import datetime, timedelta, timezone
     from unittest.mock import Mock
 
@@ -1034,7 +1033,7 @@ def test_validation_and_unmatched_route_logs_hide_user_input(authenticated_clien
     ("local", False, 403), ("production", True, 403), ("preview", True, 403),
 ])
 def test_development_realtime_audio_without_typecast(
-    authenticated_client, monkeypatch, hosted_realtime_prompt, environment, enabled, expected
+    authenticated_client, monkeypatch, realtime_instructions, environment, enabled, expected
 ):
     import json
     import httpx
@@ -1065,7 +1064,8 @@ def test_development_realtime_audio_without_typecast(
         session = json.loads(calls[0][1]["files"]["session"][1])
         assert session["output_modalities"] == ["audio"]
         assert session["audio"]["output"]["voice"] == "marin"
-        assert session["prompt"] == hosted_realtime_prompt
+        assert session["instructions"] == realtime_instructions
+        assert "prompt" not in session
         assert len(calls) == 1
     else:
         assert response.json()["error"]["code"] == "DEV_VOICE_DISABLED"

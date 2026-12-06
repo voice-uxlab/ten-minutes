@@ -64,13 +64,13 @@ def authenticated_client(db_session):
 
 
 @pytest.fixture
-def hosted_realtime_prompt(monkeypatch):
+def realtime_instructions(monkeypatch):
     from app.config import Settings
+    from app.voice import PROMPTS
 
-    monkeypatch.setenv("OPENAI_REALTIME_PROMPT_ID", "pmpt_test")
+    monkeypatch.setenv("OPENAI_REALTIME_PROMPT_ID", "ignored-legacy-setting")
     monkeypatch.setenv("OPENAI_REALTIME_PROMPT_VERSION", "5")
+    monkeypatch.delenv("LENA_PROMPT_VERSION", raising=False)
     loaded = Settings(_env_file=None)
-    settings = get_settings()
-    for name in ("openai_realtime_prompt_id", "openai_realtime_prompt_version"):
-        monkeypatch.setattr(settings, name, getattr(loaded, name))
-    return {"id": "pmpt_test", "version": "5"}
+    monkeypatch.setattr(get_settings(), "lena_prompt_version", loaded.lena_prompt_version)
+    return (PROMPTS / "lena_v1.md").read_bytes().decode("utf-8")
