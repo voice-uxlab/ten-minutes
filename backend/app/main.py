@@ -1,3 +1,7 @@
+import logging
+import sys
+from os import getenv
+from time import gmtime, perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -14,6 +18,18 @@ from .voice import VOICE_CONNECTION_HEADER
 
 
 settings = get_settings()
+HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"}
+
+request_logger = logging.getLogger("app.requests")
+request_logger.setLevel(logging.INFO)
+request_logger.propagate = False
+request_log_handler = logging.StreamHandler(sys.stdout)
+request_log_formatter = logging.Formatter(
+    "%(asctime)s %(levelname)-7s %(name)s %(message)s", datefmt="%Y-%m-%dT%H:%M:%SZ"
+)
+request_log_formatter.converter = gmtime
+request_log_handler.setFormatter(request_log_formatter)
+request_logger.addHandler(request_log_handler)
 
 tags_metadata = [
     {"name": "auth", "description": "Kakao OAuth login, session issuance, and logout"},
@@ -54,12 +70,31 @@ app.add_exception_handler(Exception, unhandled_error_handler)
 
 @app.middleware("http")
 async def request_id(request: Request, call_next):
-    request.state.request_id = request.headers.get("X-Request-Id", f"req_{uuid4().hex}")
+    request.state.request_id = f"req_{uuid4().hex}"
     token = current_request_id.set(request.state.request_id)
+    log_request = getenv("VERCEL_ENV") == "preview" and getenv("VERCEL_GIT_COMMIT_REF") == "dev"
+    started = perf_counter() if log_request else None
+    status = 500
     try:
         response = await call_next(request)
+        status = response.status_code
     finally:
         current_request_id.reset(token)
+        if started is not None:
+            level = logging.INFO
+            if status >= 500:
+                level = logging.ERROR
+            elif status >= 400:
+                level = logging.WARNING
+            request_logger.log(
+                level,
+                "api_request method=%s status=%d route=%s duration_ms=%.2f request_id=%s",
+                request.method if request.method in HTTP_METHODS else "OTHER",
+                status,
+                getattr(request.scope.get("route"), "path", "<unmatched>"),
+                (perf_counter() - started) * 1000,
+                request.state.request_id,
+            )
     response.headers["X-Request-Id"] = request.state.request_id
     return response
 

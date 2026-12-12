@@ -6,6 +6,7 @@ from .schemas import ErrorResponse
 ERROR_DEFAULTS = {
     400: ("Bad Request", "BAD_REQUEST", "Check the request values."),
     401: ("Authentication Required", "AUTHENTICATION_REQUIRED", "Authentication is required."),
+    403: ("Forbidden", "FORBIDDEN", "This operation is not enabled."),
     404: ("Resource Not Found", "RESOURCE_NOT_FOUND", "The requested resource was not found."),
     409: ("State Conflict", "STATE_CONFLICT", "The request conflicts with the current resource state."),
     422: ("Validation Error", "VALIDATION_ERROR", "Check the request values."),

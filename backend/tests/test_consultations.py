@@ -1,3 +1,6 @@
+import pytest
+
+
 def create_consultation(client):
     response = client.post("/api/v1/consultations", json={"consent_version": "2026-11"})
     assert response.status_code == 201, response.text
@@ -473,7 +476,7 @@ def test_unhandled_error_response_hides_internal_exception_details():
     assert b"database-password" not in response.body
 
 
-def test_voice_connection_requires_pinned_prompt(authenticated_client, db_session, monkeypatch):
+def test_voice_connection_rejects_unavailable_prompt(authenticated_client, db_session, monkeypatch):
     from unittest.mock import Mock
 
     import httpx
@@ -489,9 +492,8 @@ def test_voice_connection_requires_pinned_prompt(authenticated_client, db_sessio
     upstream = Mock(side_effect=AssertionError("must not contact OpenAI"))
     monkeypatch.setattr(httpx.Client, "post", upstream)
 
-    for prompt_id, prompt_version in (("", "5"), ("pmpt_test", ""), ("pmpt_test", "latest")):
-        monkeypatch.setattr(settings, "openai_realtime_prompt_id", prompt_id)
-        monkeypatch.setattr(settings, "openai_realtime_prompt_version", prompt_version)
+    for prompt_version in ("", "latest", "../1", "5", "99999"):
+        monkeypatch.setattr(settings, "lena_prompt_version", prompt_version)
         response = client.request(
             "POST", f"/api/v1/consultations/{consultation['id']}/realtime-connection",
             json={"sdp": "v=0\r\noffer"},
@@ -503,7 +505,8 @@ def test_voice_connection_requires_pinned_prompt(authenticated_client, db_sessio
     upstream.assert_not_called()
 
 
-def test_voice_connection_and_typecast_limits(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+@pytest.mark.parametrize("vad_threshold,noise_reduction", [(0.7, "far_field"), (0.8, "near_field")])
+def test_voice_connection_and_typecast_limits(authenticated_client, db_session, monkeypatch, realtime_instructions, vad_threshold, noise_reduction):
     import json
 
     import httpx
@@ -519,6 +522,8 @@ def test_voice_connection_and_typecast_limits(authenticated_client, db_session, 
         "typecast_api_key": "test-typecast-key",
         "typecast_voice_id": "test-voice",
         "typecast_model": "ssfm-v30",
+        "openai_vad_threshold": vad_threshold,
+        "openai_input_noise_reduction": noise_reduction,
         "voice_connections_per_consultation": 2,
         "voice_connections_per_account_day": 2,
         "tts_characters_per_consultation": 10,
@@ -564,12 +569,20 @@ def test_voice_connection_and_typecast_limits(authenticated_client, db_session, 
     assert model_config == {
         "type": "realtime",
         "model": settings.openai_realtime_model,
-        "prompt": hosted_realtime_prompt,
+        "instructions": realtime_instructions,
         "tools": TOOLS,
         "tool_choice": "auto",
         "output_modalities": ["text"],
         "audio": {"input": {
-            "turn_detection": {"type": "semantic_vad", "eagerness": "medium"},
+            "noise_reduction": {"type": noise_reduction},
+            "turn_detection": {
+                "type": "server_vad",
+                "threshold": vad_threshold,
+                "prefix_padding_ms": 300,
+                "silence_duration_ms": 600,
+                "create_response": True,
+                "interrupt_response": True,
+            },
             "transcription": {"model": "gpt-4o-mini-transcribe", "language": "ko"},
         }},
     }
@@ -597,7 +610,7 @@ def test_voice_connection_and_typecast_limits(authenticated_client, db_session, 
     assert client.request("POST", connection, json=offer).status_code == 409
 
 
-def test_replace_active_voice_only_connects_after_confirmed_hangup(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+def test_replace_active_voice_only_connects_after_confirmed_hangup(authenticated_client, db_session, monkeypatch, realtime_instructions):
     from datetime import datetime, timedelta, timezone
     from unittest.mock import Mock
     import httpx
@@ -632,7 +645,7 @@ def test_replace_active_voice_only_connects_after_confirmed_hangup(authenticated
     assert connect(old).json()["error"]["code"] == "CONSULTATION_STATE_CONFLICT"
 
 
-def test_deadline_caps_heartbeat_and_rejects_reconnect_but_allows_hangup_retry(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+def test_deadline_caps_heartbeat_and_rejects_reconnect_but_allows_hangup_retry(authenticated_client, db_session, monkeypatch, realtime_instructions):
     from datetime import datetime, timedelta, timezone
     from unittest.mock import Mock
 
@@ -884,7 +897,7 @@ def test_report_cron_ends_abandoned_consultation_and_retries(
     assert db_session.get(ConsultationReportDraft, consultation_id) is None
 
 
-def test_voice_heartbeat_and_cleanup_leave_live_calls_open(authenticated_client, db_session, monkeypatch, hosted_realtime_prompt):
+def test_voice_heartbeat_and_cleanup_leave_live_calls_open(authenticated_client, db_session, monkeypatch, realtime_instructions):
     from datetime import datetime, timedelta, timezone
     from unittest.mock import Mock
 
@@ -1013,3 +1026,50 @@ def test_validation_and_unmatched_route_logs_hide_user_input(authenticated_clien
     messages = [record.getMessage() for record in caplog.records if record.name == "app.errors"]
     assert any("route=<unmatched>" in message for message in messages)
     assert all("private-" not in message for message in messages)
+
+
+@pytest.mark.parametrize("environment,enabled,expected", [
+    ("local", True, 201), ("development", True, 201),
+    ("local", False, 403), ("production", True, 403), ("preview", True, 403),
+])
+def test_development_realtime_audio_without_typecast(
+    authenticated_client, monkeypatch, realtime_instructions, environment, enabled, expected
+):
+    import json
+    import httpx
+    from app.config import get_settings
+
+    client, _ = authenticated_client
+    settings = get_settings()
+    for name, value in {
+        "app_env": environment,
+        "dev_realtime_audio_enabled": enabled,
+        "openai_api_key": "test-openai-key",
+        "typecast_api_key": None,
+        "typecast_voice_id": None,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    calls = []
+
+    def provider_response(self, url, **kwargs):
+        calls.append((url, kwargs))
+        return httpx.Response(201, text="v=0\r\nanswer", headers={"Location": "/v1/realtime/calls/rtc_dev_audio"})
+
+    monkeypatch.setattr(httpx.Client, "post", provider_response)
+    consultation = client.request("POST", "/api/v1/consultations", json={"consent_version": "2026-11"}).json()
+    path = f"/api/v1/consultations/{consultation['id']}/realtime-connection"
+    response = client.request("POST", path, json={"sdp": "v=0\r\noffer", "voice_output": "realtime"})
+    assert response.status_code == expected
+    if expected == 201:
+        session = json.loads(calls[0][1]["files"]["session"][1])
+        assert session["output_modalities"] == ["audio"]
+        assert session["audio"]["output"]["voice"] == "marin"
+        assert session["instructions"] == realtime_instructions
+        assert "prompt" not in session
+        assert len(calls) == 1
+    else:
+        assert response.json()["error"]["code"] == "DEV_VOICE_DISABLED"
+        assert calls == []
+    # Default Typecast connections must still require Typecast credentials.
+    assert client.request("POST", path, json={"sdp": "v=0\r\noffer"}).status_code == 503
+    assert client.request("POST", path, json={"sdp": "v=0\r\noffer", "voice_output": "invalid"}).status_code == 422

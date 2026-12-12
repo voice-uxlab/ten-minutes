@@ -85,6 +85,18 @@ SESSION_COOKIE_SAMESITE=none
 
 서로 다른 HTTPS 도메인에 프론트엔드와 백엔드를 배포하는 경우 `SESSION_COOKIE_SECURE=true`와 `SESSION_COOKIE_SAMESITE=none`을 사용해야 합니다. OAuth Provider에는 백엔드 origin을 기준으로 callback URL을 등록합니다.
 
+### `dev` API 요청 로그
+
+백엔드는 Vercel의 `VERCEL_ENV=preview`와 `VERCEL_GIT_COMMIT_REF=dev`가 모두 일치할 때
+`api_request` 로그를 한 줄씩 출력합니다. `ten-minutes-api`의 Environment Variables 설정에서
+시스템 환경변수 자동 노출을 켜면 Git 배포 시 두 값이 제공됩니다.
+[Vercel 시스템 환경변수](https://vercel.com/docs/environment-variables/system-environment-variables)
+
+Logs 탭에서 `api_request`를 검색하면 상태 코드에 따라 메시지에 `INFO`(2xx/3xx),
+`WARNING`(4xx), `ERROR`(5xx)가 표시됩니다. Vercel은 stdout 메시지를 `info`로 수집하고,
+요청 행은 4xx를 경고, 5xx를 오류로 표시합니다. Vercel 자체의 `Request Path`는 실제 요청
+경로를 표시할 수 있습니다. [Vercel Runtime Logs](https://vercel.com/docs/logs/runtime)
+
 
 ## Vercel Preview Protection
 
@@ -156,13 +168,21 @@ PUBLIC_WEB_ORIGIN=https://ten-minutes-dev.vercel.app
 
 ## 음성 상담 배포
 
-배포 전에 FastAPI Vercel 프로젝트에 `OPENAI_REALTIME_PROMPT_ID`와
-`OPENAI_REALTIME_PROMPT_VERSION`을 [백엔드 환경 설정](../backend/README.md)에 맞춰 등록합니다.
-같은 환경의 `OPENAI_API_KEY`로 지정한 버전에 접근할 수 있어야 합니다. 배포 후 테스트 계정으로
-새 상담을 열어 SDP 연결과 레나의 첫 응답을 확인하고, 번호 일부 선택 및 정정, 3장 확정·순차 공개,
-재연결과 종료 후 리포트를 확인합니다. 연결 이벤트에서 모델, 텍스트 출력, VAD, 도구 목록이
-기대와 일치하는지 보되, 프롬프트 본문이나 상담 내용을 로그에 남기지 않습니다.
+Preview와 운영의 FastAPI 프로젝트는 `LENA_PROMPT_VERSION`을 생략하면
+`backend/app/prompts/lena_v1.md`를 사용합니다. 다른 버전을 선택할 때는 대상 파일을
+번들에 포함하고 백엔드 환경변수에 버전 번호를 지정합니다. 배포 전에 선택한 Markdown과
+`realtime_tools.json`이 빌드 산출물에 포함됐는지 확인합니다.
+[프롬프트 설정](../backend/README.md#레나-시스템-프롬프트) · [Vercel Python 런타임](https://vercel.com/docs/functions/runtimes/python)
 
+자동화 테스트에서 FastAPI가 OpenAI 통화 생성 요청에 선택한 원문을
+`session.instructions`로 보내고 기존 도구 7개와 음성 설정을 함께 보내는지 확인합니다.
+배포 후 일반 앱에서 테스트 계정으로 상담을 시작해 SDP 교환과 WebRTC 연결,
+첫 음성 응답을 확인합니다. 별도 진단 클라이언트로 유효 설정을 확인할 때는
+`session.update`에 대한 `session.updated` 응답을 검사합니다. 프롬프트 본문이나
+상담 내용은 로그에 남기지 않습니다.
+[Realtime 세션 이벤트](https://developers.openai.com/api/docs/guides/realtime-conversations)
+
+번호 선택과 3장 확정·순차 공개, 재연결과 종료 후 리포트도 확인합니다.
 
 배포 대상 DB의 마이그레이션 이력을 확인한 뒤 `20261126_0008`까지 적용합니다.
 음성 상담 종료 요청이 OpenAI 연결을 닫고 DB에 종료를 기록하는지 확인합니다.

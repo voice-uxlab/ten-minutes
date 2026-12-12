@@ -1,3 +1,4 @@
+import { DevVoiceControl } from "@/features/consultation/dev-voice-control";
 import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/api/client";
@@ -47,6 +48,7 @@ export function App() {
           </Suspense>
           <div className="home-indicator" aria-hidden="true" />
         </main>
+        {import.meta.env.DEV && <DevVoiceControl />}
       </BrowserRouter>
     </QueryClientProvider>
   );

@@ -11,7 +11,7 @@ cd backend
 cp .env.example .env
 uv sync --locked
 uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --port 8000
+uv run uvicorn app.main:app --reload --port 8000 --no-access-log
 ```
 
 - Health check: `GET http://localhost:8000/health`
@@ -89,14 +89,34 @@ OAuth Provider의 프로필 닉네임은 상담용 `nickname`과 구분합니다
 
 음성 상담은 `OPENAI_API_KEY`, `TYPECAST_API_KEY`, `TYPECAST_VOICE_ID`를 백엔드에서 읽습니다. 모델은 `OPENAI_REALTIME_MODEL`과 `TYPECAST_MODEL`로 설정합니다.
 
-음성 상담의 시스템 프롬프트는 OpenAI Realtime에 게시한 `voice-uxlab-lena`를 사용합니다. 로컬 백엔드와 Vercel 백엔드에 아래 값을 설정합니다. 프런트엔드의 `VITE_*` 설정에는 넣지 않습니다.
+### 레나 시스템 프롬프트
+
+백엔드는 `app/prompts/lena_v<버전>.md`의 UTF-8 본문을 읽어 Realtime 통화 생성 요청의
+`session.instructions`에 전달합니다. `LENA_PROMPT_VERSION`을 생략하면
+[`lena_v1.md`](app/prompts/lena_v1.md)를 사용합니다.
+[OpenAI 프롬프트 마이그레이션 가이드](https://developers.openai.com/api/docs/guides/prompting/migrate-from-prompt-object)
+
+새 버전을 추가하려면 번호를 붙인 Markdown 파일을 추가합니다. 버전을 전환하거나
+롤백하려면 대상 파일을 포함한 상태에서 백엔드의 `LENA_PROMPT_VERSION`을 설정하고
+서버를 재시작하거나 재배포합니다. 지정한 버전의 형식이 잘못됐거나 파일을 읽을 수
+없으면 `503 REALTIME_PROMPT_NOT_CONFIGURED`를 반환합니다.
+
+### 작은 잡음에 의한 음성 중단 줄이기
+
+Realtime 입력에 잡음 제거와 `server_vad`를 명시합니다. 프론트의 에코 제거·잡음 억제·자동 음량 조절은 유지합니다.
 
 ```env
-OPENAI_REALTIME_PROMPT_ID=pmpt_6b05b9cb92ec819499e176f52029ce1e02bea492ff9326d0
-OPENAI_REALTIME_PROMPT_VERSION=5
+OPENAI_VAD_THRESHOLD=0.7
+OPENAI_INPUT_NOISE_REDUCTION=far_field
 ```
 
-버전을 명시하지 않으면 세션을 만들지 않습니다. `OPENAI_API_KEY`는 위 프롬프트 버전에 접근 가능한 프로젝트의 키여야 합니다. 앱에서 모델, 텍스트 출력, 한국어 전사, semantic VAD 및 함수 정의를 명시하므로 프롬프트의 중복 설정은 덮어씁니다. 들리는 음성은 기존 Typecast 설정을 사용합니다. 세션 시작 시 로컬 지시문을 보내지 않습니다. [기존 프롬프트](app/prompts/tarot_reader.md)는 보관용이며 자동 대체용이 아닙니다. 별도 리포트 응답의 지시문은 유지합니다.
+- `OPENAI_VAD_THRESHOLD`: 0~1. 높을수록 발화를 시작하는 데 더 큰 음성이 필요합니다. 기본값 0.7은 초기 조정값이며 실제 소음 환경에서 검증한 값이 아닙니다. 너무 높이면 작은 목소리와 짧은 번호 응답을 놓칠 수 있습니다.
+- `OPENAI_INPUT_NOISE_REDUCTION`: 기본 `far_field`는 스피커폰처럼 마이크에서 떨어진 사용을 가정합니다. 입 가까이 사용하는 헤드셋은 `near_field`로 조정할 수 있습니다.
+- 문장 의미로 발화 종료를 판단하던 `semantic_vad`에서 음량 기반 `server_vad`로 변경합니다. 발화 종료는 600ms 침묵으로 판단하고, 시작 전 300ms 오디오를 포함합니다. 긴 생각 멈춤을 문맥으로 기다리는 동작은 달라질 수 있습니다.
+- 사용자 끼어들기는 유지합니다. `speech_started`가 감지되면 기존 프론트 코드가 Typecast 재생과 응답을 취소합니다. 이 변경은 잘못된 감지 빈도를 줄이기 위한 설정이며, 모든 잡음이나 주변 사람의 말을 구별한다고 보장하지 않습니다.
+- 백엔드 재시작·배포 후 새로 연결한 통화에 적용됩니다. 검증은 조용한 발화, 짧은 카드 번호, 키보드·팬 소음, 스피커 재생 중 실제 끼어들기를 각각 확인합니다.
+
+공식 문서: [VAD](https://developers.openai.com/api/docs/guides/realtime-vad), [입력 잡음 제거](https://developers.openai.com/api/reference/resources/realtime/subresources/calls/methods/create).
 
 
 ## 구현된 API 범위
@@ -130,3 +150,23 @@ OPENAI_REALTIME_PROMPT_VERSION=5
 완료되지 않은 작업은 상담 기한 24시간 후부터 예약 정리 대상입니다.
 
 기본 한도는 계정당 동시 통화 1개, 상담당 연결 시도 8회, 계정당 UTC 기준 하루 연결 시도 40회, 상담당 TTS 12,000자, 계정당 하루 TTS 60,000자, 상담당 동시 TTS 요청 4개다. 환경변수 `VOICE_CONNECTIONS_PER_CONSULTATION`, `VOICE_CONNECTIONS_PER_ACCOUNT_DAY`, `TTS_CHARACTERS_PER_CONSULTATION`, `TTS_CHARACTERS_PER_ACCOUNT_DAY`, `TTS_PARALLEL_REQUESTS`로 조정할 수 있다.
+
+## 임시 개발용 Realtime 음성 출력
+
+Typecast 동시 호출 제한을 피해서 개발하려면 백엔드에
+`APP_ENV=local`(또는 `development`), `DEV_REALTIME_AUDIO_ENABLED=true`를 설정합니다.
+`npm run dev`로 연 프론트엔드의 오른쪽 아래 **DEV 플로팅 버튼**을 누르면
+설정창에서 OpenAI Realtime 토글을 켜거나 끌 수 있습니다(끄면 Typecast).
+로그인·홈·상담 화면에서 접근할 수 있으며, 진행 중인 통화는 변경하지 않습니다.
+선택은 다음 상담 연결부터 적용하며
+브라우저 메모리에만 보관됩니다. 새로고침하면 기본값 Typecast로 돌아갑니다.
+
+`POST /api/v1/consultations/{id}/realtime-connection`의 선택 필드
+`voice_output`은 `typecast`(기본값) 또는 `realtime`입니다. Realtime 모드에서는
+OpenAI의 `marin` 음성을 WebRTC로 직접 재생하고 음성 전사로 자막·상담 메모를 만듭니다.
+Realtime 모드에는 OpenAI 키, 백엔드에 포함된 프롬프트, DB와 로그인이 필요합니다.
+OpenAI 사용 한도와 오디오 비용은 계속 적용됩니다.
+
+배포 빌드에는 버튼이 표시되지 않습니다. 서버도 플래그가 꺼져 있거나 `APP_ENV`가
+`local`/`development`가 아니면 Realtime 음성 선택을 403으로 거부합니다.
+일반 Typecast 모드와 리포트의 텍스트 응답 방식은 유지합니다.
